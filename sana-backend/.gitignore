@@ -1,0 +1,12 @@
+.env
+venv/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.mp3
+.env
+.spotify_token_cache
+backup_spotify_provider_*/

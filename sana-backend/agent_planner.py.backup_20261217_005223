@@ -1,0 +1,100 @@
+﻿MAX_STEPS = 15
+
+ACTION_FIELDS = {
+    "open_app": {"action", "app_name"},
+    "click_element": {"action", "target"},
+    "type_text": {"action", "target", "text"},
+    "scroll": {"action", "direction"},
+    "press_back": {"action"}
+}
+
+
+def validate_plan(plan):
+
+    if not isinstance(plan, dict):
+        raise ValueError("Invalid plan")
+
+    if set(plan) != {"goal", "steps"}:
+        raise ValueError("Invalid plan fields")
+
+    goal = plan["goal"]
+    steps = plan["steps"]
+
+    if not isinstance(goal, str):
+        raise ValueError("Invalid goal")
+
+    if not goal.strip() or len(goal) > 1000:
+        raise ValueError("Invalid goal length")
+
+    if not isinstance(steps, list):
+        raise ValueError("Invalid steps")
+
+    if not 1 <= len(steps) <= MAX_STEPS:
+        raise ValueError("Invalid step count")
+
+    validated_steps = []
+
+    for step in steps:
+
+        if not isinstance(step, dict):
+            raise ValueError("Invalid step")
+
+        action = step.get("action")
+
+        if not isinstance(action, str):
+            raise ValueError("Invalid action")
+
+        if action not in ACTION_FIELDS:
+            raise ValueError("Unsupported action")
+
+        if set(step) != ACTION_FIELDS[action]:
+            raise ValueError("Invalid action fields")
+
+        validated = {"action": action}
+
+        for key, value in step.items():
+
+            if key == "action":
+                continue
+
+            if not isinstance(value, str):
+                raise ValueError("Invalid argument")
+
+            if not value.strip():
+                raise ValueError("Empty argument")
+
+            limit = {
+                "app_name": 100,
+                "target": 200,
+                "text": 500,
+                "direction": 10
+            }[key]
+
+            if len(value) > limit:
+                raise ValueError("Argument too long")
+
+            validated[key] = value
+
+        if action == "scroll":
+
+            if validated["direction"] not in (
+                "up", "down"
+            ):
+                raise ValueError("Invalid direction")
+
+        validated_steps.append(validated)
+
+    return {
+        "goal": goal.strip(),
+        "steps": validated_steps
+    }
+
+
+def requires_local_authorization(step):
+
+    return step["action"] in {
+        "click_element",
+        "type_text",
+        "press_back",
+        "scroll"
+    }

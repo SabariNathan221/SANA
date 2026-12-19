@@ -1,0 +1,75 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# SANA development backups
+*.backup
+*.bak
+*.before_*
+*_backup.*
+*_before_*
+backup_*/
+
+# Personal voice and biometric data
+speaker-verification/
+wake-word-training/
+*.wav
+*.pcm
+*.npy
+*.npz
+*.pt
+*.pth
+*.bin
+
+# Temporary debug implementation
+app/src/debug/
+
+# Local IDE settings
+.idea/
+
+# Virtual environments
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Credentials
+.env
+.env.*
+!.env.example
+.spotify_token_cache*
+
+# Local configuration
+local.properties
+mcp_servers.json
+
+# Personal data
+*.db
+*.sqlite*
+*.log
+*.tflite
+
+# Generated files
+.gradle/
+build/
+.idea/
+
+# Additional development backups
+*.backup_*
+*.compile_backup
+*_backup_*.py
+
+# Old Vosk speech recognition model
+app/src/main/assets/model-en-us/

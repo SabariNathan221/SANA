@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">SANA</string>
+    <string name="sana_accessibility_description">SANA uses Accessibility to open applications, navigate screens and perform user-requested voice commands.</string>
+</resources>

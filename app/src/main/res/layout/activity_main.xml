@@ -1,0 +1,65 @@
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/main"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:padding="24dp"
+    android:background="#060C17">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="S A N A"
+        android:textSize="45sp"
+        android:textStyle="bold"
+        android:textColor="#63CBFF"/>
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="PERSONAL INTELLIGENCE SYSTEM"
+        android:textSize="12sp"
+        android:textColor="#90A4B8"
+        android:layout_marginTop="10dp"/>
+
+    <TextView
+        android:id="@+id/statusText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="SYSTEM READY"
+        android:textColor="#63CBFF"
+        android:textSize="18sp"
+        android:layout_marginTop="70dp"/>
+
+    <TextView
+        android:id="@+id/userText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Waiting for your command..."
+        android:textColor="#90A4B8"
+        android:textSize="16sp"
+        android:gravity="center"
+        android:layout_marginTop="25dp"/>
+
+    <TextView
+        android:id="@+id/responseText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Hello! I am SANA."
+        android:textColor="#FFFFFF"
+        android:textSize="22sp"
+        android:gravity="center"
+        android:layout_marginTop="25dp"/>
+
+    <Button
+        android:id="@+id/startButton"
+        android:layout_width="220dp"
+        android:layout_height="60dp"
+        android:text="TALK TO SANA"
+        android:textColor="#FFFFFF"
+        android:backgroundTint="#087BAA"
+        android:layout_marginTop="50dp"/>
+
+</LinearLayout>

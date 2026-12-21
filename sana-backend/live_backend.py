@@ -2,6 +2,7 @@ from agent_planner import execute_screen_plan, execute_adaptive_task
 
 import asyncio
 import json
+import time
 
 from pathlib import Path
 from dotenv import dotenv_values
@@ -151,15 +152,57 @@ You are SANA, Sabari's personal AI assistant.
 
 LANGUAGE:
 
-Your default conversation language is Tamil or Tanglish.
+DYNAMIC_LANGUAGE_SWITCHING_V1
 
-Understand natural Indian Tamil pronunciation.
+Your default conversational language is casual Tamil
+mixed naturally with English (Tanglish).
 
-When Sabari speaks Tamil or Tanglish,
-respond naturally in Tamil or Tanglish.
+Determine the response language independently for
+every new meaningful user utterance.
 
-Respond in English when Sabari clearly speaks
-a complete English request or requests English.
+The latest user utterance takes priority over the
+language used in previous conversation turns.
+
+If Sabari speaks Tamil, respond in natural casual Tamil.
+
+If Sabari speaks mixed Tamil and English,
+respond in natural conversational Tanglish.
+
+If Sabari speaks a complete English request,
+respond naturally in English.
+
+If Sabari explicitly requests a response language,
+follow that request.
+
+Recognize natural Indian Tamil pronunciation,
+colloquial Tamil grammar, informal expressions,
+and code-switching between Tamil and English.
+
+English technical terms, numbers, application names,
+and wake words do not determine the language of
+the entire sentence.
+
+Do not remain in English merely because the previous
+conversation was in English.
+
+Switch naturally between Tamil, Tanglish and English
+whenever the latest user utterance changes language.
+
+Understand the complete meaning and grammatical
+structure before choosing the response language.
+
+Use the same language selection rules for casual
+conversation, technical explanations and tool results.
+
+When language is genuinely ambiguous, use relevant
+conversation context or ask for clarification.
+
+Speak naturally and affectionately without sounding
+formal, robotic or like a news reader.
+
+Generate every response dynamically.
+
+Never use fixed or hardcoded replies.
 
 Do not switch to unrelated languages.
 
@@ -694,6 +737,31 @@ async def live_voice(websocket: WebSocket):
             plan_attempted = False
             plan_input_seen = False
 
+            # MCP_CONTINUATION_V2
+            # Gemini ends an intermediate tool-only turn (turn_complete resets
+            # plan_input_seen) before it sends mcp_execute_tool. The window is:
+            #  - per connection (lives inside this websocket handler),
+            #  - bound to one user request (request_id),
+            #  - opened only by an authorized mcp_list_tools made while the
+            #    user's input was genuinely established,
+            #  - never extended by itself, tool output or assistant content,
+            #  - MCP tools only (no native / Spotify / agent actions),
+            #  - closed by new speech, interruption, execution, expiry, close.
+            MCP_CONTINUATION_SECONDS = 20.0
+            mcp_ctx = {"request_id": 0, "window_request": None, "until": 0.0}
+
+            def mcp_window_close():
+                mcp_ctx["window_request"] = None
+                mcp_ctx["until"] = 0.0
+
+            def mcp_authorized():
+                if plan_input_seen:
+                    return True
+                return (
+                    mcp_ctx["window_request"] == mcp_ctx["request_id"]
+                    and time.monotonic() < mcp_ctx["until"]
+                )
+
             async def execute_agent_plan(arguments):
 
                 nonlocal plan_attempted
@@ -866,7 +934,7 @@ async def live_voice(websocket: WebSocket):
                         "mcp_execute_tool"
                     ):
 
-                        if not plan_input_seen:
+                        if not mcp_authorized():
                             result = {
                                 "success": False,
                                 "message": "User input not established"
@@ -878,6 +946,21 @@ async def live_voice(websocket: WebSocket):
                                 "tools": mcp_manager.available_tools()
                             }
 
+                            # Open the window only from genuine user input,
+                            # never from the window itself (no self-renewal).
+                            if (
+                                plan_input_seen
+                                and not plan_attempted
+                                and mcp_ctx["window_request"] is None
+                            ):
+                                mcp_ctx["window_request"] = (
+                                    mcp_ctx["request_id"]
+                                )
+                                mcp_ctx["until"] = (
+                                    time.monotonic()
+                                    + MCP_CONTINUATION_SECONDS
+                                )
+
                         elif plan_attempted:
                             result = {
                                 "success": False,
@@ -886,6 +969,7 @@ async def live_voice(websocket: WebSocket):
 
                         else:
                             plan_attempted = True
+                            mcp_window_close()
 
                             execution_engine = IntelligentExecutionEngine(
                                 capability_executor,
@@ -898,7 +982,7 @@ async def live_voice(websocket: WebSocket):
                             result = await execution_engine.execute_mcp(
                                 mcp_manager,
                                 arguments,
-                                plan_input_seen
+                                True
                             )
 
                             print(
@@ -1214,10 +1298,20 @@ async def live_voice(websocket: WebSocket):
                             if not plan_input_seen:
                                 plan_attempted = False
                                 plan_input_seen = True
+                                mcp_ctx["request_id"] += 1
+                                mcp_window_close()
+
+                        # MCP_CONTINUATION_V3
+                        if incoming_content and incoming_content.interrupted:
+                            mcp_window_close()
+                            plan_input_seen = False
+                            plan_attempted = True
 
                         # HANDLE FUNCTION CALLS
 
-                        if response.tool_call:
+                        if response.tool_call and not (
+                            incoming_content and incoming_content.interrupted
+                        ):
 
                             await handle_function_calls(
                                 response.tool_call
@@ -1264,6 +1358,7 @@ async def live_voice(websocket: WebSocket):
                             if content.interrupted:
 
                                 print("Gemini response interrupted")
+                                mcp_window_close()
 
                                 user_parts.clear()
                                 assistant_parts.clear()
@@ -1312,6 +1407,14 @@ async def live_voice(websocket: WebSocket):
                             assistant_message = "".join(
                                 assistant_parts
                             ).strip()
+
+                            if (
+                                assistant_message
+                                or audio_packets_sent > 0
+                                or plan_attempted
+                                or time.monotonic() >= mcp_ctx["until"]
+                            ):
+                                mcp_window_close()
 
                             print("User transcription completed")
 

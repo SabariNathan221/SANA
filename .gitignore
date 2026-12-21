@@ -73,3 +73,9 @@ build/
 
 # Old Vosk speech recognition model
 app/src/main/assets/model-en-us/
+
+# Local migration scripts
+/sana-backend/apply_*.py
+/sana-backend/live_backend_voice_stable.py
+/sana-backend/live_voice.py
+/sana-backend/realtime_voice.py

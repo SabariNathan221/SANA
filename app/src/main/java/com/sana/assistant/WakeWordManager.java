@@ -75,31 +75,17 @@ public class WakeWordManager {
             s.ready = true;
             s.capture = new Thread(() -> capture(s), "SANA-wake-capture");
             s.capture.start();
-            handler.post(() -> { if (session == s && !s.cancelled) listener.onStatusChanged("Offline wake test - no conversation"); });
+            handler.post(() -> { if (session == s && !s.cancelled) listener.onStatusChanged("Say \"Hey Sana\""); });
             while (!s.cancelled) {
                 short[] audio = s.windows.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS);
                 if (s.captureError != null) throw new IllegalStateException(s.captureError);
                 if (audio == null) continue;
-                float score = detector.predict(audio);
-
-                double energy = 0.0;
-
-                for (short sample : audio) {
-                    double value = sample / 32768.0;
-                    energy += value * value;
+                // RMS filter + 2 consecutive matches (see WakeWordDetector.detect)
+                if (detector.detect(audio)) {
+                    Log.i(TAG, "Hey SANA detected");
+                    detected = true;
+                    break;
                 }
-
-                double rms = Math.sqrt(energy / audio.length);
-
-                boolean match = score >= 0.80f;
-
-                Log.i(TAG,
-                    "OFFLINE_AUDIT: Score=" + score
-                    + " RMS=" + rms
-                    + " Match=" + match);
-
-                // Diagnostic only.
-                // Never start a Gemini conversation.
             }
         } catch (Exception | LinkageError e) {
             if (!s.cancelled) { error = e.toString(); Log.e(TAG, "Wake word failure", e); }

@@ -1,4 +1,7 @@
 fastapi
-uvicorn
+uvicorn[standard]
 google-genai
 python-dotenv
+mcp
+spotipy
+websockets

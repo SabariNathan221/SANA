@@ -1,6 +1,8 @@
 
 package com.sana.assistant;
 
+import android.content.Context;
+
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
@@ -1044,6 +1046,262 @@ public class ActionExecutor {
         );
     }
 
+
+    public boolean enableVisibleCallSpeaker(Context context) {
+
+        SanaAccessibilityService service = getService();
+
+        if (service == null
+                || !SanaFastCall.isCallActive(context)
+                || !isScreenActionAllowed()) {
+
+            android.util.Log.w(
+                    "SANA_FAST",
+                    "Speaker UI unavailable or blocked by privacy policy");
+
+            return false;
+        }
+
+        android.view.accessibility.AccessibilityNodeInfo root = null;
+        android.view.accessibility.AccessibilityNodeInfo candidate = null;
+
+        java.util.ArrayDeque<
+                android.view.accessibility.AccessibilityNodeInfo
+                > queue = new java.util.ArrayDeque<>();
+
+        try {
+
+            root = service.getRootInActiveWindow();
+
+            if (root == null || root.getPackageName() == null) {
+                return false;
+            }
+
+            String pkg = root.getPackageName().toString();
+
+            android.telecom.TelecomManager telecom =
+                    (android.telecom.TelecomManager)
+                    context.getSystemService(Context.TELECOM_SERVICE);
+
+            if (telecom == null) {
+                return false;
+            }
+
+            boolean trusted = pkg.equals(
+                    telecom.getDefaultDialerPackage()
+            );
+
+            if (!trusted) {
+
+                android.content.Intent intent =
+                        new android.content.Intent(
+                                android.telecom.InCallService.SERVICE_INTERFACE);
+
+                intent.setPackage(pkg);
+
+                for (android.content.pm.ResolveInfo info :
+                        context.getPackageManager()
+                                .queryIntentServices(intent, 0)) {
+
+                    if (info.serviceInfo == null
+                            || info.serviceInfo.applicationInfo == null) {
+                        continue;
+                    }
+
+                    boolean systemApp =
+                            (info.serviceInfo.applicationInfo.flags
+                                    & android.content.pm.ApplicationInfo.FLAG_SYSTEM)
+                                    != 0;
+
+                    if (systemApp
+                            && "android.permission.BIND_INCALL_SERVICE"
+                                .equals(info.serviceInfo.permission)) {
+
+                        trusted = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!trusted) {
+
+                android.util.Log.w(
+                        "SANA_FAST",
+                        "Foreground is not verified call interface");
+
+                return false;
+            }
+
+            queue.add(android.view.accessibility
+                    .AccessibilityNodeInfo.obtain(root));
+
+            int inspected = 0;
+            int matches = 0;
+
+            while (!queue.isEmpty() && inspected++ < 250) {
+
+                android.view.accessibility.AccessibilityNodeInfo node =
+                        queue.removeFirst();
+
+                try {
+
+                    String text = node.getText() == null
+                            ? "" : node.getText().toString()
+                                .trim().toLowerCase(java.util.Locale.ROOT);
+
+                    String description =
+                            node.getContentDescription() == null
+                            ? "" : node.getContentDescription().toString()
+                                .trim().toLowerCase(java.util.Locale.ROOT);
+
+                    String state = "";
+
+                    if (android.os.Build.VERSION.SDK_INT >= 30
+                            && node.getStateDescription() != null) {
+
+                        state = node.getStateDescription().toString()
+                                .trim().toLowerCase(java.util.Locale.ROOT);
+                    }
+
+                    boolean speakerLabel =
+                            text.equals("speaker")
+                            || text.equals("speakerphone")
+                            || description.equals("speaker")
+                            || description.equals("speakerphone")
+                            || description.equals("speaker, off")
+                            || description.equals("speaker off")
+                            || description.equals("turn on speaker");
+
+                    boolean explicitlyOff =
+                            description.equals("turn on speaker")
+                            || description.equals("speaker, off")
+                            || description.equals("speaker off")
+                            || state.equals("off")
+                            || (node.isCheckable() && !node.isChecked())
+                            || (!node.isSelected()
+                                && SanaFastCall.isPrivateCallRoute(context));
+
+                    boolean alreadySelected =
+                            node.isChecked()
+                            || node.isSelected()
+                            || state.equals("on")
+                            || description.equals("speaker, on");
+
+                    if (speakerLabel
+                            && explicitlyOff
+                            && !alreadySelected
+                            && node.isClickable()
+                            && node.isEnabled()
+                            && node.isVisibleToUser()) {
+
+                        matches++;
+
+                        if (candidate == null) {
+                            candidate = android.view.accessibility
+                                    .AccessibilityNodeInfo.obtain(node);
+                        }
+                    }
+
+                    for (int i = 0; i < node.getChildCount(); i++) {
+
+                        android.view.accessibility.AccessibilityNodeInfo child =
+                                node.getChild(i);
+
+                        if (child != null && queue.size() < 250) {
+                            queue.add(child);
+                        } else if (child != null) {
+                            child.recycle();
+                        }
+                    }
+
+                } finally {
+                    node.recycle();
+                }
+            }
+
+            if (matches != 1 || candidate == null) {
+
+                android.util.Log.w(
+                        "SANA_FAST",
+                        "Unique speaker button unavailable");
+
+                return false;
+            }
+
+            if (!SanaFastCall.isCallActive(context)
+                    || !isScreenActionAllowed()) {
+                return false;
+            }
+
+            if (SanaFastCall.isSpeakerActive(context)) {
+                return true;
+            }
+
+            android.view.accessibility.AccessibilityNodeInfo current =
+                    service.getRootInActiveWindow();
+
+            if (current == null) {
+                return false;
+            }
+
+            boolean sameWindow;
+
+            try {
+
+                sameWindow = pkg.contentEquals(
+                        current.getPackageName())
+                        && current.getWindowId() == root.getWindowId();
+
+            } finally {
+                current.recycle();
+            }
+
+            if (!sameWindow || !candidate.refresh()) {
+                return false;
+            }
+
+            if (!candidate.isVisibleToUser()
+                    || !candidate.isEnabled()
+                    || !candidate.isClickable()
+                    || candidate.isSelected()
+                    || candidate.isChecked()) {
+                return false;
+            }
+
+            ScreenReader.invalidateSnapshot();
+
+            boolean accepted = candidate.performAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+
+            android.util.Log.i(
+                    "SANA_FAST",
+                    "SPEAKER UI ACTION ACCEPTED: " + accepted);
+
+            return accepted;
+
+        } catch (Exception e) {
+
+            android.util.Log.w(
+                    "SANA_FAST",
+                    "Speaker interface action failed");
+
+            return false;
+
+        } finally {
+
+            while (!queue.isEmpty()) {
+                queue.removeFirst().recycle();
+            }
+
+            if (candidate != null) {
+                candidate.recycle();
+            }
+
+            if (root != null) {
+                root.recycle();
+            }
+        }
+    }
 
     private JSONObject globalAction(
             int action,

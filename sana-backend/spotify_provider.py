@@ -192,10 +192,41 @@ def play_media_sync(query):
 
     track = tracks[0]
 
-    client.start_playback(
-        device_id=device["id"],
-        uris=[item["uri"] for item in tracks]
-    )
+    try:
+        client.start_playback(
+            device_id=device["id"],
+            uris=[track["uri"]]
+        )
+
+    except Exception as error:
+
+        status = getattr(error, "http_status", None)
+
+        print(
+            "SPOTIFY PLAYBACK REJECTED:",
+            status,
+            flush=True
+        )
+
+        if status == 403:
+
+            return result(
+                False,
+                "Spotify refused direct playback. Premium "
+                "subscription or playback permissions may "
+                "be required. Ask whether the user wants "
+                "to open Spotify and search for the song."
+            )
+
+        if status == 401:
+
+            return result(
+                False,
+                "Spotify authorization is unavailable or "
+                "expired. Reconnect the Spotify account."
+            )
+
+        raise
 
     for attempt in range(6):
 

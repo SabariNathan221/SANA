@@ -69,6 +69,23 @@ APPLICATION_DECLARATIONS = [
 
 
     types.FunctionDeclaration(
+        name="close_app",
+        description=(
+            "Leave the named installed application and return "
+            "to Android Home. Only use when the user explicitly "
+            "requests closing that application. Do not force-stop "
+            "applications or close the assistant conversation."
+        ),
+        parameters={
+            "type": "OBJECT",
+            "properties": {
+                "app_name": {"type": "STRING"}
+            },
+            "required": ["app_name"]
+        }
+    ),
+
+    types.FunctionDeclaration(
         name="open_app",
 
         description=(

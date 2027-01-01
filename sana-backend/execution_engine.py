@@ -97,6 +97,46 @@ class IntelligentExecutionEngine:
                     flush=True
                 )
 
+                # SANA_NATIVE_MEDIA_V1
+                print("NATIVE MEDIA CONTROLLER SELECTED", flush=True)
+
+                native = await self.bridge.execute(
+                    "play_media",
+                    {
+                        "app_name": app_name,
+                        "query": query
+                    }
+                )
+
+                if native.get("success") is True:
+
+                    print("NATIVE MEDIA DISPATCH ACCEPTED", flush=True)
+
+                    return {
+                        "success": False,
+                        "message": (
+                            "Native playback request accepted. "
+                            "Actual playback has not been verified. "
+                            "Do not issue another playback request."
+                        ),
+                        "execution_status": "dispatched_unverified",
+                        "outcome_verified": False
+                    }
+
+                if native.get("message") != (
+                    "Native media search unavailable before dispatch"
+                ):
+                    return {
+                        "success": False,
+                        "message": native.get(
+                            "message", "Native playback unavailable"
+                        ),
+                        "execution_status": "failed",
+                        "outcome_verified": False
+                    }
+
+                print("NATIVE MEDIA UNAVAILABLE: PROVIDER FALLBACK", flush=True)
+
                 if normalized_app in spotify_aliases:
 
                     from spotify_provider import execute_spotify

@@ -1,4 +1,3 @@
-
 package com.sana.assistant;
 
 import android.content.ComponentName;
@@ -7,34 +6,42 @@ import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Bundle;
+import android.util.Log;
 import android.service.notification.NotificationListenerService;
 
 public class SanaMediaAccess
         extends NotificationListenerService {
+
+    private static final String TAG = "SANA_MEDIA";
 
     public static boolean playFromSearch(
             Context context,
             String packageName,
             String query
     ) {
+        return "dispatched".equals(
+                requestSearch(context, packageName, query));
+    }
+
+    public static String requestSearch(
+            Context context,
+            String packageName,
+            String query
+    ) {
+        boolean dispatchStarted = false;
 
         try {
-
             MediaSessionManager manager =
                     (MediaSessionManager)
                     context.getSystemService(
-                            Context.MEDIA_SESSION_SERVICE
-                    );
+                            Context.MEDIA_SESSION_SERVICE);
 
             if (manager == null) {
-                return false;
+                return "unavailable";
             }
 
-            ComponentName listener =
-                    new ComponentName(
-                            context,
-                            SanaMediaAccess.class
-                    );
+            ComponentName listener = new ComponentName(
+                    context, SanaMediaAccess.class);
 
             MediaController selected = null;
 
@@ -53,30 +60,46 @@ public class SanaMediaAccess
                     continue;
                 }
 
-                if ((state.getActions()
-                        & PlaybackState.ACTION_PLAY_FROM_SEARCH)
-                        == 0) {
+                long actions = state.getActions();
+
+                Log.i(TAG, "MEDIA SESSION FOUND: " + packageName);
+                Log.i(TAG, "SUPPORTED ACTIONS: " + actions);
+
+                if ((actions &
+                        PlaybackState.ACTION_PLAY_FROM_SEARCH) == 0) {
+
+                    Log.i(TAG, "SEARCH PLAYBACK: NOT SUPPORTED");
                     continue;
                 }
 
                 if (selected != null) {
-                    return false;
+                    Log.w(TAG, "Multiple matching sessions");
+                    return "unavailable";
                 }
 
                 selected = controller;
             }
 
             if (selected == null) {
-                return false;
+                Log.i(TAG, "No compatible search media session");
+                return "unavailable";
             }
+
+            dispatchStarted = true;
 
             selected.getTransportControls()
                     .playFromSearch(query, new Bundle());
 
-            return true;
+            Log.i(TAG, "NATIVE PLAYBACK REQUEST DISPATCHED");
+
+            return "dispatched";
 
         } catch (Exception e) {
-            return false;
+
+            Log.w(TAG, "Native media request: "
+                    + e.getClass().getSimpleName());
+
+            return dispatchStarted ? "unknown" : "unavailable";
         }
     }
 }

@@ -117,6 +117,180 @@ public class WakeWordVerifier implements AutoCloseable {
         }
     }
 
+    public synchronized boolean matchesAnswerCommand(short[] audio) {
+
+        String[] commands = {
+                "answer call",
+                "answer the call",
+                "attend call",
+                "attend the call",
+                "call attend",
+                "pick up the call",
+                "call attend pannu",
+                "call answer pannu"
+        };
+
+        return !recognizeCallCommand(audio, commands).isEmpty();
+    }
+
+    public synchronized boolean matchesEndCommand(short[] audio) {
+
+        String[] commands = {
+                "end call",
+                "end the call",
+                "cut call",
+                "cut the call",
+                "disconnect the call",
+                "hang up",
+                "hang up the call",
+                "call cut pannu"
+        };
+
+        return !recognizeCallCommand(audio, commands).isEmpty();
+    }
+
+    public synchronized String incomingAction(short[] audio) {
+
+        String[] commands = {
+                "answer call",
+                "answer the call",
+                "attend call",
+                "attend the call",
+                "call attend",
+                "pick up the call",
+                "call attend pannu",
+                "call answer pannu",
+
+                "answer call on speaker",
+                "answer the call on speaker",
+                "answer the call and turn on speaker",
+                "answer the call and turn on the speaker",
+                "answer call and enable speaker",
+                "attend call and turn on speaker",
+                "attend the call on speaker",
+                "pick up the call on speaker",
+                "call attend and speaker on",
+                "call attend panni speaker podu",
+                "call attend pannu speaker podu"
+        };
+
+        String text = recognizeCallCommand(audio, commands);
+
+        if (text.isEmpty()) {
+            return "";
+        }
+
+        return text.contains("speaker")
+                ? "answer_speaker" : "answer";
+    }
+
+    private String recognizeCallCommand(
+            short[] audio,
+            String[] commands
+    ) {
+
+        java.util.Set<String> accepted =
+                new java.util.HashSet<>();
+
+        org.json.JSONArray grammar = new org.json.JSONArray();
+
+        for (String command : commands) {
+
+            for (String prefix : new String[]{
+                    "", "hey sana ", "sana "
+            }) {
+
+                String phrase = prefix + command;
+                accepted.add(phrase);
+                grammar.put(phrase);
+            }
+        }
+
+        grammar.put("do not answer the call");
+        grammar.put("do not attend the call");
+        grammar.put("do not end the call");
+        grammar.put("do not cut the call");
+        grammar.put("do not hang up");
+        grammar.put("[unk]");
+
+        java.nio.ByteBuffer pcm =
+                java.nio.ByteBuffer.allocate(audio.length * 2)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+
+        for (short sample : audio) {
+            pcm.putShort(sample);
+        }
+
+        byte[] bytes = pcm.array();
+
+        try (org.vosk.Recognizer recognizer =
+                     new org.vosk.Recognizer(
+                             model, 16000.0f, grammar.toString()
+                     )) {
+
+            recognizer.setWords(true);
+
+            org.json.JSONObject first = null;
+
+            if (recognizer.acceptWaveForm(bytes, bytes.length)) {
+                first = new org.json.JSONObject(
+                        recognizer.getResult());
+            }
+
+            org.json.JSONObject last =
+                    new org.json.JSONObject(
+                            recognizer.getFinalResult());
+
+            if (first != null
+                    && !first.optString("text", "").trim().isEmpty()) {
+
+                if (!last.optString("text", "").trim().isEmpty()) {
+                    return "";
+                }
+
+                last = first;
+            }
+
+            String text = last.optString("text", "")
+                    .trim()
+                    .toLowerCase(java.util.Locale.ROOT)
+                    .replaceAll("\\s+", " ");
+
+            if (!accepted.contains(text)) {
+                return "";
+            }
+
+            org.json.JSONArray words =
+                    last.optJSONArray("result");
+
+            if (words == null || words.length() == 0) {
+                return "";
+            }
+
+            for (int i = 0; i < words.length(); i++) {
+
+                if (words.getJSONObject(i)
+                        .optDouble("conf", 0.0) < 0.85) {
+                    return "";
+                }
+            }
+
+            android.util.Log.i(
+                    "SANA_FAST",
+                    "Explicit offline call command recognized");
+
+            return text;
+
+        } catch (Exception e) {
+
+            android.util.Log.w(
+                    "SANA_FAST",
+                    "Offline command recognition unavailable");
+
+            return "";
+        }
+    }
+
     public boolean verify(short[] audio) {
 
         long start = android.os.SystemClock.elapsedRealtime();

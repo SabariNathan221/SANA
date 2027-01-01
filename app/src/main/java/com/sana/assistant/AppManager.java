@@ -247,6 +247,14 @@ public class AppManager {
             String appName,
             String query
     ) {
+        return playMedia(appName, query, true);
+    }
+
+    public JSONObject playMedia(
+            String appName,
+            String query,
+            boolean backgroundOnly
+    ) {
 
         try {
 
@@ -275,8 +283,10 @@ public class AppManager {
                     application.getString("package_name");
 
 
-            if (SanaMediaAccess.playFromSearch(
-                    context, packageName, query)) {
+            String nativeStatus = SanaMediaAccess.requestSearch(
+                    context, packageName, query);
+
+            if ("dispatched".equals(nativeStatus)) {
 
                 Log.i(TAG, "MediaSession request dispatched");
 
@@ -293,6 +303,16 @@ public class AppManager {
                 response.put("outcome_verified", false);
 
                 return response;
+            }
+
+            if ("unknown".equals(nativeStatus)) {
+                return result(false,
+                        "Native playback outcome unknown; do not retry");
+            }
+
+            if (backgroundOnly) {
+                return result(false,
+                        "Native media search unavailable before dispatch");
             }
 
             Intent intent = new Intent(
@@ -579,6 +599,110 @@ public class AppManager {
                 root.recycle();
             }
         }
+    }
+
+    public JSONObject requestApplicationClose(
+            String appName,
+            ActionExecutor executor
+    ) {
+        try {
+            JSONObject app = findApplication(appName);
+
+            if (!app.optBoolean("success", false)) {
+                return result(false, app.optString(
+                        "message", "Application not found"));
+            }
+
+            String target = app.getString("package_name");
+
+            if (target.equals(context.getPackageName())) {
+                return result(false,
+                        "Use a standby command to stop SANA");
+            }
+
+            Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+            homeIntent.addCategory(Intent.CATEGORY_HOME);
+
+            ResolveInfo home = packageManager.resolveActivity(
+                    homeIntent, PackageManager.MATCH_DEFAULT_ONLY);
+
+            if (home == null || home.activityInfo == null) {
+                return result(false, "Home application unavailable");
+            }
+
+            String homePackage = home.activityInfo.packageName;
+
+            if (target.equals(homePackage)) {
+                return result(false, "Cannot close the Home application");
+            }
+
+            if (!isApplicationForeground(target)) {
+                return result(false,
+                        "Requested application is not the active foreground app");
+            }
+
+            JSONObject dispatched = executor.pressHome();
+
+            if (!dispatched.optBoolean("success", false)) {
+                return result(false, dispatched.optString(
+                        "message", "Home action rejected"));
+            }
+
+            JSONObject pending = result(true, "Home action requested");
+            pending.put("home_package", homePackage);
+
+            return pending;
+
+        } catch (Exception e) {
+            Log.e(TAG, "Application close request failed", e);
+            return result(false, "Application close request failed");
+        }
+    }
+
+    public JSONObject verifyApplicationClose(JSONObject pending) {
+
+        JSONObject response = result(
+                false, "Application exit could not be verified");
+
+        try {
+            response.put("outcome_verified", false);
+
+            String homePackage = pending.optString(
+                    "home_package", "");
+
+            if (homePackage.isEmpty()) {
+                return response;
+            }
+
+            long deadline =
+                    android.os.SystemClock.elapsedRealtime() + 2500L;
+
+            while (android.os.SystemClock.elapsedRealtime()
+                    < deadline) {
+
+                if (isApplicationForeground(homePackage)) {
+
+                    response.put("success", true);
+                    response.put("message",
+                            "Application exited to Home");
+                    response.put("outcome_verified", true);
+
+                    Log.i(TAG, "APP CLOSE: VERIFIED");
+
+                    return response;
+                }
+
+                Thread.sleep(150L);
+            }
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+
+        } catch (Exception e) {
+            Log.e(TAG, "Application close verification failed", e);
+        }
+
+        return response;
     }
 
     public JSONObject verifyApplicationLaunch(

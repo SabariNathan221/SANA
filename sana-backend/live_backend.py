@@ -558,7 +558,7 @@ def validate_action(action, arguments):
 
     if action in APPLICATION_ACTIONS:
 
-        if action == "open_app":
+        if action in {"open_app", "close_app"}:
 
             if set(arguments.keys()) != {"app_name"}:
 
@@ -1935,6 +1935,19 @@ Choose the execution tool according to the complete
 requested outcome, not merely the first action.
 
 For standalone application opening, use open_app.
+
+For explicit requests to close a named application,
+use close_app with its actual app_name.
+
+Closing an application is different from stopping
+the SANA conversation.
+
+Commands such as stop it, pothum and seri pothum
+without a named application must retain their existing
+standby behaviour.
+
+Never report an application as closed unless the
+device confirms the requested outcome.
 
 For tasks requiring interaction with application
 interfaces, including tasks involving multiple apps,

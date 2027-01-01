@@ -195,6 +195,23 @@ public class DeviceController {
                             args.getString("query")
                     );
 
+                case "close_app": {
+
+                    if (args == null || args.length() != 1
+                            || !(args.opt("app_name") instanceof String)) {
+                        return result(false, "Invalid application arguments");
+                    }
+
+                    String name = args.getString("app_name").trim();
+
+                    if (name.isEmpty() || name.length() > 100) {
+                        return result(false, "Invalid application name");
+                    }
+
+                    return appManager.requestApplicationClose(
+                            name, actionExecutor);
+                }
+
                 case "open_app":
 
 
@@ -512,6 +529,10 @@ public class DeviceController {
         taskAuthorization.revoke();
 
         ScreenReader.invalidateSnapshot();
+    }
+
+    public JSONObject verifyApplicationClose(JSONObject pending) {
+        return appManager.verifyApplicationClose(pending);
     }
 
     public JSONObject verifyApplicationLaunch(

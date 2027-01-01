@@ -770,6 +770,7 @@ public class SanaVoiceEngine {
             case "get_storage":
             case "get_volume":
             case "get_brightness":
+            case "close_app":
             case "open_app":
 
                 return true;
@@ -1081,6 +1082,32 @@ public class SanaVoiceEngine {
                             action, arguments);
 
                     break;
+
+                case "close_app": {
+
+                    result = deviceController.execute(
+                            "close_app", arguments);
+
+                    if (result.optBoolean("success", false)) {
+
+                        final JSONObject pending = result;
+
+                        new Thread(() -> {
+
+                            JSONObject verified =
+                                    deviceController
+                                            .verifyApplicationClose(pending);
+
+                            runOnMain(() -> sendDeviceResult(
+                                    socket, requestId, verified));
+
+                        }, "SANA-CloseVerification").start();
+
+                        return;
+                    }
+
+                    break;
+                }
 
                 case "open_app": {
 

@@ -90,7 +90,7 @@ class DeviceBridge:
                 ):
                     return self.error("Invalid media arguments")
 
-        elif action == "open_app":
+        elif action in {"open_app", "close_app"}:
 
             app_name = arguments.get("app_name")
 
@@ -394,6 +394,23 @@ class DeviceBridge:
                     or len(result[key]) > 250
                 ):
                     return self.error("Invalid application identity")
+
+            return dict(result)
+
+        if action == "close_app":
+
+            if set(result) - {
+                "success", "message", "outcome_verified"
+            }:
+                return self.error("Invalid close response")
+
+            verified = result.get("outcome_verified", False)
+
+            if type(verified) is not bool:
+                return self.error("Invalid verification status")
+
+            if result["success"] and not verified:
+                return self.error("Application closure not verified")
 
             return dict(result)
 

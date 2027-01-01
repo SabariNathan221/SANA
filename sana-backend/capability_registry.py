@@ -26,6 +26,7 @@ class CapabilityRegistry:
 
         verification_fields = {
             "open_app": "launch_verified",
+            "close_app": "outcome_verified",
             "play_media": "outcome_verified"
         }
 

@@ -16,9 +16,14 @@ public class WakeWordDetector implements AutoCloseable {
     private static final String TAG = "SANA_DETECTOR";
 
     private static final String MODEL_NAME =
-            "sana_wake_word.tflite";
+            "sana_wake_word_candidate.tflite";
 
     private static final float THRESHOLD = 0.80f;
+
+    private static final double MIN_RMS = 0.003;
+    private static final int REQUIRED_MATCHES = 2;
+
+    private int consecutiveMatches = 0;
 
     private final Interpreter interpreter;
 
@@ -126,9 +131,51 @@ public class WakeWordDetector implements AutoCloseable {
         return score;
     }
 
-    public boolean detect(short[] audio) {
+    public synchronized boolean detect(short[] audio) {
 
-        return predict(audio) >= THRESHOLD;
+        if (audio == null || audio.length == 0) {
+            consecutiveMatches = 0;
+            return false;
+        }
+
+        double energy = 0.0;
+
+        for (short sample : audio) {
+            double normalized = sample / 32768.0;
+            energy += normalized * normalized;
+        }
+
+        double rms = Math.sqrt(energy / audio.length);
+
+        if (rms < MIN_RMS) {
+            consecutiveMatches = 0;
+
+            Log.d(TAG, "WAKE FILTER: Quiet audio rejected. RMS=" + rms);
+
+            return false;
+        }
+
+        float score = predict(audio);
+
+        if (score >= THRESHOLD && score <= 1.0f) {
+            consecutiveMatches++;
+        } else {
+            consecutiveMatches = 0;
+        }
+
+        Log.d(TAG, "WAKE FILTER: RMS=" + rms
+                + " Score=" + score
+                + " Matches=" + consecutiveMatches);
+
+        if (consecutiveMatches >= REQUIRED_MATCHES) {
+            consecutiveMatches = 0;
+
+            Log.i(TAG, "WAKE FILTER: Trigger confirmed");
+
+            return true;
+        }
+
+        return false;
     }
 
     private void ensureOpen() {

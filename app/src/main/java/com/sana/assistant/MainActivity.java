@@ -388,15 +388,9 @@ public class MainActivity extends Activity {
         if (SanaForegroundService.isServiceRunning()) {
 
             startAndBindService();
-
-        } else {
-
-            statusText.setText(
-                    "Press START SANA to enable background listening");
-
-            startButton.setText("START SANA");
         }
     }
+
 
 
     // ==========================================
@@ -411,6 +405,11 @@ public class MainActivity extends Activity {
         resumed = true;
 
         activeActivity = this;
+
+        if (!SanaForegroundService.isServiceRunning()) {
+
+            checkPermissionsAndStart();
+        }
     }
 
 

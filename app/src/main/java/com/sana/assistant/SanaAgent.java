@@ -15,6 +15,145 @@ public final class SanaAgent {
 
     private String activeGoal;
 
+    // SANA_TASK_SHARING_V1
+    private String sharingTaskId;
+    private String sharingPackage;
+
+    // SANA_TASK_SEQUENCE_V1
+    private String sequenceTaskId;
+    private String sequencePackage;
+    private JSONArray approvedSequence;
+    private int sequencePosition = 0;
+
+    private synchronized void clearApprovedSequence() {
+        sequenceTaskId = null;
+        sequencePackage = null;
+        approvedSequence = null;
+        sequencePosition = 0;
+    }
+
+    private synchronized boolean storeApprovedSequence(
+            String taskId,
+            String packageName,
+            JSONArray actions
+    ) {
+        if (!isActiveTask(taskId)
+                || !canShare(taskId, packageName)
+                || actions == null
+                || actions.length() == 0
+                || actions.length() > MAX_STEPS - completedSteps) {
+            return false;
+        }
+
+        try {
+            for (int i = 0; i < actions.length(); i++) {
+                JSONObject step = actions.getJSONObject(i);
+
+                String operation = step.optString("operation");
+                String target = step.optString("target");
+
+                boolean typing = "type_text".equals(operation);
+
+                if ((!typing && !"click_element".equals(operation))
+                        || step.length() != (typing ? 3 : 2)
+                        || !(step.opt("target") instanceof String)
+                        || target.trim().isEmpty()
+                        || target.length() > 200) {
+                    return false;
+                }
+
+                if (typing &&
+                        (!(step.opt("text") instanceof String)
+                        || step.optString("text").length() > 500)) {
+                    return false;
+                }
+            }
+
+            approvedSequence = new JSONArray(actions.toString());
+            sequenceTaskId = taskId;
+            sequencePackage = packageName;
+            sequencePosition = 0;
+
+            return true;
+
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private synchronized boolean matchesApprovedSequence(
+            String taskId,
+            String packageName,
+            String action,
+            String target,
+            String text
+    ) {
+        if (!isActiveTask(taskId)
+                || !canShare(taskId, packageName)
+                || !taskId.equals(sequenceTaskId)
+                || !packageName.equals(sequencePackage)
+                || approvedSequence == null
+                || sequencePosition >= approvedSequence.length()) {
+            return false;
+        }
+
+        JSONObject step =
+                approvedSequence.optJSONObject(sequencePosition);
+
+        if (step == null
+                || !action.equals(step.optString("operation"))
+                || !target.equals(step.optString("target"))) {
+            return false;
+        }
+
+        if ("type_text".equals(action)) {
+            return text != null
+                    && text.equals(step.optString("text"));
+        }
+
+        return text == null;
+    }
+
+    private synchronized boolean consumeApprovedSequenceStep(
+            String taskId,
+            String packageName,
+            String action,
+            String target,
+            String text
+    ) {
+        if (!matchesApprovedSequence(
+                taskId, packageName, action, target, text)) {
+            return false;
+        }
+
+        sequencePosition++;
+
+        if (sequencePosition >= approvedSequence.length()) {
+            clearApprovedSequence();
+        }
+
+        return true;
+    }
+
+
+    private synchronized boolean canShare(
+            String taskId, String packageName) {
+        return isActiveTask(taskId)
+                && taskId.equals(sharingTaskId)
+                && packageName.equals(sharingPackage);
+    }
+
+    private synchronized boolean grantSharing(
+            String taskId, String packageName) {
+        if (!isActiveTask(taskId)) {
+            return false;
+        }
+        sharingTaskId = taskId;
+        sharingPackage = packageName;
+        return true;
+    }
+
+
     private static final int MAX_STEPS = 15;
 
     private int completedSteps = 0;
@@ -738,161 +877,19 @@ public final class SanaAgent {
         return current.optBoolean("enabled", false);
     }
 
-    void requestLocalApproval(
+
+    // SANA_ACTION_AUTHORIZATION_V2
+    private void executeAuthorizedAction(
+            android.os.Handler main,
             String taskId,
             String packageName,
             String action,
             String target,
             String text,
-            String snapshotId,
-            int elementId,
+            JSONObject originalSnapshot,
+            JSONObject originalElement,
             java.util.function.Consumer<JSONObject> callback
     ) {
-
-        if ("com.sana.assistant".equals(packageName)) {
-            callback.accept(
-                    result(false, "Assistant window protected")
-            );
-            return;
-        }
-
-
-
-        if (!isActiveTask(taskId)) {
-            callback.accept(result(false, "Task unavailable"));
-            return;
-        }
-
-        if (!"click_element".equals(action)
-                && !"type_text".equals(action)) {
-
-            callback.accept(result(false, "Unsupported action"));
-            return;
-        }
-
-        if (packageName == null
-                || packageName.isEmpty()
-                || target == null
-                || target.trim().isEmpty()
-                || target.length() > 200
-                || snapshotId == null
-                || elementId < 0) {
-
-            callback.accept(result(false, "Invalid action"));
-            return;
-        }
-
-        if ("type_text".equals(action)
-                && (text == null || text.length() > 500)) {
-
-            callback.accept(result(false, "Invalid input"));
-            return;
-        }
-
-        if (!approvalPending.compareAndSet(false, true)) {
-            callback.accept(result(false, "Approval already pending"));
-            return;
-        }
-
-        android.os.Handler main = new android.os.Handler(
-                android.os.Looper.getMainLooper()
-        );
-
-        main.post(() -> {
-
-            SanaAccessibilityService service =
-                    SanaAccessibilityService.getInstance();
-
-            if (service == null || !isActiveTask(taskId)) {
-
-                approvalPending.set(false);
-
-                callback.accept(
-                        result(false, "Accessibility unavailable")
-                );
-
-                return;
-            }
-
-            JSONObject privacy =
-                    ScreenReader.validateCurrentScreenPrivacy();
-
-            if (!privacy.optBoolean("success", false)) {
-
-                approvalPending.set(false);
-
-                callback.accept(
-                        result(false, "Protected screen")
-                );
-
-                return;
-            }
-
-
-            final JSONObject originalSnapshot =
-                    ScreenReader.getSnapshot(snapshotId);
-
-            final JSONObject originalElement =
-                    getApprovedElement(
-                            originalSnapshot, elementId
-                    );
-
-            if (originalElement == null) {
-                approvalPending.set(false);
-                callback.accept(
-                        result(false, "Approved element unavailable")
-                );
-                return;
-            }
-
-            android.app.AlertDialog dialog =
-                    new android.app.AlertDialog.Builder(service)
-                            .setTitle("SANA - Approve action")
-                            .setMessage(
-                                    "Application: " + packageName
-                                    + "\nAction: " + action
-                                    + "\nTarget: " + target
-                                    + (
-                                        "type_text".equals(action)
-                                        ? "\nInput: " + text
-                                        : ""
-                                    )
-                            )
-                            .setPositiveButton("Approve", null)
-                            .setNegativeButton("Reject", null)
-                            .setCancelable(false)
-                            .create();
-
-            java.util.concurrent.atomic.AtomicBoolean finished =
-                    new java.util.concurrent.atomic.AtomicBoolean(false);
-
-            java.util.function.Consumer<Boolean> finish =
-                    approved -> {
-
-                if (!finished.compareAndSet(false, true)) {
-                    return;
-                }
-
-                dialog.dismiss();
-
-                android.util.Log.i(
-                        "SANA_AGENT",
-                        approved
-                                ? "LOCAL APPROVAL ACCEPTED"
-                                : "LOCAL APPROVAL REJECTED OR EXPIRED"
-                );
-
-                if (!approved) {
-
-                    approvalPending.set(false);
-
-                    callback.accept(
-                            result(false, "Action not approved")
-                    );
-
-                    return;
-                }
-
                 main.postDelayed(() -> {
 
                     try {
@@ -1028,6 +1025,477 @@ public final class SanaAgent {
                     }
 
                 }, 800);
+    }
+
+
+    // SANA_SEQUENCE_APPROVAL_V1
+    void requestSequenceApproval(
+            String taskId,
+            String packageName,
+            JSONArray actions,
+            java.util.function.Consumer<JSONObject> callback
+    ) {
+        if (!isActiveTask(taskId)
+                || !canShare(taskId, packageName)
+                || actions == null
+                || actions.length() == 0
+                || actions.length() > MAX_STEPS - completedSteps) {
+            callback.accept(result(false, "Invalid task sequence"));
+            return;
+        }
+
+        final JSONArray proposed;
+        final StringBuilder preview = new StringBuilder();
+
+        try {
+            proposed = new JSONArray(actions.toString());
+
+            for (int i = 0; i < proposed.length(); i++) {
+                JSONObject step = proposed.getJSONObject(i);
+
+                String operation = step.optString("operation");
+                String target = step.optString("target");
+
+                boolean typing = "type_text".equals(operation);
+
+                if ((!typing && !"click_element".equals(operation))
+                        || step.length() != (typing ? 3 : 2)
+                        || !(step.opt("target") instanceof String)
+                        || target.trim().isEmpty()
+                        || target.length() > 200) {
+                    callback.accept(result(false, "Invalid sequence action"));
+                    return;
+                }
+
+                if (typing &&
+                        (!(step.opt("text") instanceof String)
+                        || step.optString("text").length() > 500)) {
+                    callback.accept(result(false, "Invalid sequence input"));
+                    return;
+                }
+
+                preview.append(i + 1)
+                        .append(". ")
+                        .append(typing ? "Type into: " : "Tap: ")
+                        .append(target);
+
+                if (typing) {
+                    preview.append("\nInput: ")
+                            .append(step.getString("text"));
+                }
+
+                preview.append("\n\n");
+            }
+
+        } catch (Exception e) {
+            callback.accept(result(false, "Invalid sequence"));
+            return;
+        }
+
+        if (!approvalPending.compareAndSet(false, true)) {
+            callback.accept(result(false, "Approval already pending"));
+            return;
+        }
+
+        android.os.Handler main = new android.os.Handler(
+                android.os.Looper.getMainLooper());
+
+        main.post(() -> {
+            try {
+                SanaAccessibilityService service =
+                        SanaAccessibilityService.getInstance();
+
+                if (service == null
+                        || !isActiveTask(taskId)
+                        || !canShare(taskId, packageName)
+                        || !ScreenReader.validateCurrentScreenPrivacy()
+                                .optBoolean("success", false)) {
+                    approvalPending.set(false);
+                    callback.accept(result(false, "Task unavailable"));
+                    return;
+                }
+
+                JSONObject screen = deviceController.execute(
+                        "get_current_screen", new JSONObject());
+
+                if (!screen.optBoolean("success", false)
+                        || !packageName.equals(
+                                screen.optString("package_name"))) {
+                    approvalPending.set(false);
+                    callback.accept(result(false, "Application changed"));
+                    return;
+                }
+
+                android.app.AlertDialog dialog =
+                        new android.app.AlertDialog.Builder(service)
+                        .setTitle("SANA - Approve task actions")
+                        .setMessage(
+                                "Task: " + activeGoal
+                                + "\nApplication: " + packageName
+                                + "\n\nApprove only the actions below:"
+                                + "\n\n" + preview
+                                + "Unexpected actions require new approval."
+                                + "\nPermission expires with this task."
+                        )
+                        .setPositiveButton("Approve sequence", null)
+                        .setNegativeButton("Reject", null)
+                        .setCancelable(false)
+                        .create();
+
+                java.util.concurrent.atomic.AtomicBoolean finished =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+
+                java.util.function.Consumer<Boolean> finish = approved -> {
+                    if (!finished.compareAndSet(false, true)) {
+                        return;
+                    }
+
+                    dialog.dismiss();
+
+                    boolean granted = approved
+                            && storeApprovedSequence(
+                                    taskId, packageName, proposed);
+
+                    if (!granted) {
+                        clearApprovedSequence();
+                    }
+
+                    approvalPending.set(false);
+
+                    callback.accept(result(
+                            granted,
+                            granted
+                                ? "Action sequence approved"
+                                : "Sequence rejected or expired"
+                    ));
+                };
+
+                if (dialog.getWindow() == null) {
+                    finish.accept(false);
+                    return;
+                }
+
+                dialog.getWindow().setType(
+                        android.view.WindowManager.LayoutParams
+                                .TYPE_ACCESSIBILITY_OVERLAY);
+
+                dialog.show();
+
+                dialog.getButton(
+                        android.app.AlertDialog.BUTTON_POSITIVE
+                ).setOnClickListener(v -> finish.accept(true));
+
+                dialog.getButton(
+                        android.app.AlertDialog.BUTTON_NEGATIVE
+                ).setOnClickListener(v -> finish.accept(false));
+
+                main.postDelayed(
+                        () -> finish.accept(false), 20000L);
+
+            } catch (Exception e) {
+                clearApprovedSequence();
+                approvalPending.set(false);
+                callback.accept(result(false, "Sequence approval failed"));
+            }
+        });
+    }
+
+
+    // SANA_SEQUENCE_SECURITY_V1
+    private boolean requiresSeparateApproval(
+            String action,
+            String target,
+            JSONObject element
+    ) {
+
+        if (element == null || target == null) {
+            return true;
+        }
+
+        // Text entry requires separate approval until
+        // input purpose can be reliably verified.
+        if (!"click_element".equals(action)) {
+            return true;
+        }
+
+        String context = (
+                target + " "
+                + element.optString("text", "") + " "
+                + element.optString("description", "") + " "
+                + element.optString("view_id", "")
+        ).toLowerCase(java.util.Locale.ROOT);
+
+        String[] sensitiveTerms = {
+                "password", "passcode", "credential",
+                "otp", "pin", "cvv", "security",
+                "permission", "administrator",
+                "payment", "purchase", "checkout",
+                "transfer", "pay", "buy", "subscribe",
+                "delete", "erase", "remove", "reset",
+                "uninstall", "install", "send",
+                "share", "publish", "submit",
+                "confirm", "approve", "authorize",
+                "allow", "accept", "agree",
+                "call", "dial", "sign in", "login",
+                "unlock", "proceed", "continue"
+        };
+
+        for (String term : sensitiveTerms) {
+            if (context.contains(term)) {
+                return true;
+            }
+        }
+
+        if (element.optBoolean("editable", false)
+                || !element.optBoolean("enabled", false)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    void requestLocalApproval(
+            String taskId,
+            String packageName,
+            String action,
+            String target,
+            String text,
+            String snapshotId,
+            int elementId,
+            java.util.function.Consumer<JSONObject> callback
+    ) {
+
+        if ("com.sana.assistant".equals(packageName)) {
+            callback.accept(
+                    result(false, "Assistant window protected")
+            );
+            return;
+        }
+
+
+
+        if (!isActiveTask(taskId)) {
+            callback.accept(result(false, "Task unavailable"));
+            return;
+        }
+
+        if (!"click_element".equals(action)
+                && !"type_text".equals(action)) {
+
+            callback.accept(result(false, "Unsupported action"));
+            return;
+        }
+
+        if (packageName == null
+                || packageName.isEmpty()
+                || target == null
+                || target.trim().isEmpty()
+                || target.length() > 200
+                || snapshotId == null
+                || elementId < 0) {
+
+            callback.accept(result(false, "Invalid action"));
+            return;
+        }
+
+        if ("type_text".equals(action)
+                && (text == null || text.length() > 500)) {
+
+            callback.accept(result(false, "Invalid input"));
+            return;
+        }
+
+        if (!approvalPending.compareAndSet(false, true)) {
+            callback.accept(result(false, "Approval already pending"));
+            return;
+        }
+
+        android.os.Handler main = new android.os.Handler(
+                android.os.Looper.getMainLooper()
+        );
+
+        main.post(() -> {
+
+            SanaAccessibilityService service =
+                    SanaAccessibilityService.getInstance();
+
+            if (service == null || !isActiveTask(taskId)) {
+
+                approvalPending.set(false);
+
+                callback.accept(
+                        result(false, "Accessibility unavailable")
+                );
+
+                return;
+            }
+
+            JSONObject privacy =
+                    ScreenReader.validateCurrentScreenPrivacy();
+
+            if (!privacy.optBoolean("success", false)) {
+
+                approvalPending.set(false);
+
+                callback.accept(
+                        result(false, "Protected screen")
+                );
+
+                return;
+            }
+
+
+            final JSONObject originalSnapshot =
+                    ScreenReader.getSnapshot(snapshotId);
+
+            final JSONObject originalElement =
+                    getApprovedElement(
+                            originalSnapshot, elementId
+                    );
+
+            if (originalElement == null) {
+                approvalPending.set(false);
+                callback.accept(
+                        result(false, "Approved element unavailable")
+                );
+                return;
+            }
+
+
+            // SANA_SEQUENCE_EXECUTION_V1
+            if (matchesApprovedSequence(
+                    taskId,
+                    packageName,
+                    action,
+                    target,
+                    text)
+                    && !requiresSeparateApproval(
+                            action,
+                            target,
+                            originalElement)) {
+
+                if (originalSnapshot == null
+                        || !packageName.equals(
+                                originalSnapshot.optString("package_name"))
+                        || !ScreenReader.validateSnapshot(snapshotId)
+                                .optBoolean("success", false)) {
+
+                    clearApprovedSequence();
+                    approvalPending.set(false);
+
+                    callback.accept(
+                            result(false, "Sequence screen changed")
+                    );
+
+                    return;
+                }
+
+                if (!consumeApprovedSequenceStep(
+                        taskId,
+                        packageName,
+                        action,
+                        target,
+                        text)) {
+
+                    clearApprovedSequence();
+                    approvalPending.set(false);
+
+                    callback.accept(
+                            result(false, "Sequence authorization expired")
+                    );
+
+                    return;
+                }
+
+                android.util.Log.i(
+                        "SANA_AGENT",
+                        "APPROVED SEQUENCE STEP AUTHORIZED"
+                );
+
+                executeAuthorizedAction(
+                        main,
+                        taskId,
+                        packageName,
+                        action,
+                        target,
+                        text,
+                        originalSnapshot,
+                        originalElement,
+                        response -> {
+                            if (!response.optBoolean("success", false)) {
+                                clearApprovedSequence();
+                            }
+
+                            callback.accept(response);
+                        }
+                );
+
+                return;
+            }
+
+            // An unexpected action invalidates the remaining sequence.
+            // Continue through the existing individual approval dialog.
+            clearApprovedSequence();
+
+            android.app.AlertDialog dialog =
+                    new android.app.AlertDialog.Builder(service)
+                            .setTitle("SANA - Approve action")
+                            .setMessage(
+                                    "Application: " + packageName
+                                    + "\nAction: " + action
+                                    + "\nTarget: " + target
+                                    + (
+                                        "type_text".equals(action)
+                                        ? "\nInput: " + text
+                                        : ""
+                                    )
+                            )
+                            .setPositiveButton("Approve", null)
+                            .setNegativeButton("Reject", null)
+                            .setCancelable(false)
+                            .create();
+
+            java.util.concurrent.atomic.AtomicBoolean finished =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+
+            java.util.function.Consumer<Boolean> finish =
+                    approved -> {
+
+                if (!finished.compareAndSet(false, true)) {
+                    return;
+                }
+
+                dialog.dismiss();
+
+                android.util.Log.i(
+                        "SANA_AGENT",
+                        approved
+                                ? "LOCAL APPROVAL ACCEPTED"
+                                : "LOCAL APPROVAL REJECTED OR EXPIRED"
+                );
+
+                if (!approved) {
+
+                    approvalPending.set(false);
+
+                    callback.accept(
+                            result(false, "Action not approved")
+                    );
+
+                    return;
+                }
+
+                executeAuthorizedAction(
+                        main,
+                        taskId,
+                        packageName,
+                        action,
+                        target,
+                        text,
+                        originalSnapshot,
+                        originalElement,
+                        callback
+                );
             };
 
             try {
@@ -1251,7 +1719,8 @@ public final class SanaAgent {
                                 elements.optJSONObject(i);
 
                         if (item == null
-                                || item.optBoolean("redacted")
+                                || (item.optBoolean("redacted")
+                                    && !item.optBoolean("editable"))
                                 || !item.optBoolean("enabled")) {
                             continue;
                         }
@@ -1289,20 +1758,30 @@ public final class SanaAgent {
 
                         safe.put("element_id", id);
 
+                        // Editable values are observation data,
+                        // never clickable target labels.
+                        if (editable) {
+                            String value =
+                                    new ScreenReader()
+                                    .readTaskEditableValue(
+                                        screen.getString("snapshot_id"),
+                                        id
+                                    );
+
+                            safe.put("text", value);
+                        }
+
                         String label = !text.isEmpty()
                                 ? text : description;
 
-                        int resolved = label.isEmpty() ? -1 :
+                        int resolved =
+                                (editable || label.isEmpty()) ? -1 :
                                 resolveScreenTarget(
                                         filtered, label, "clickable"
                                 );
 
                         safe.put("click_target_id", resolved);
                         safe.put("clickable", resolved >= 0);
-
-                        if (resolved < 0 && !editable) {
-                            continue;
-                        }
 
                         visible.put(safe);
                     }
@@ -1314,6 +1793,12 @@ public final class SanaAgent {
                 payload.put("package_name", packageName);
                 payload.put("elements", visible);
 
+                if (canShare(taskId, packageName)) {
+                    approvalPending.set(false);
+                    callback.accept(payload);
+                    return;
+                }
+
                 final String preview = payload.toString(2);
 
                 java.util.concurrent.atomic.AtomicBoolean finished =
@@ -1321,12 +1806,16 @@ public final class SanaAgent {
 
                 android.app.AlertDialog dialog =
                         new android.app.AlertDialog.Builder(service)
-                        .setTitle("SANA - Share screen information?")
+                        .setTitle("SANA - Authorize task screen sharing?")
                         .setMessage(
-                                "The following information will be sent to Gemini:\n\n"
+                                "Task: " + activeGoal
+                                        + "\nApplication: " + packageName
+                                        + "\nAllow filtered screen information, including eligible editable field values, to be sent to Gemini during this task and subsequent screens."
+                                        + "\nPermission expires when the task ends or times out."
+                                        + "\n\nCurrent information:\n\n"
                                         + preview)
                         .setCancelable(false)
-                        .setPositiveButton("Share", (d, w) -> {
+                        .setPositiveButton("Allow task", (d, w) -> {
                             if (!finished.compareAndSet(false, true)) {
                                 return;
                             }
@@ -1334,6 +1823,11 @@ public final class SanaAgent {
                             approvalPending.set(false);
 
                             if (!isActiveTask(taskId)) {
+                                callback.accept(result(false, "Task expired"));
+                                return;
+                            }
+
+                            if (!grantSharing(taskId, packageName)) {
                                 callback.accept(result(false, "Task expired"));
                                 return;
                             }
@@ -1495,6 +1989,11 @@ public final class SanaAgent {
         activeTaskId = null;
 
         activeGoal = null;
+
+        sharingTaskId = null;
+        sharingPackage = null;
+
+        clearApprovedSequence();
 
         taskExpiresAt = 0L;
 

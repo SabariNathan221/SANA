@@ -229,7 +229,11 @@ AGENT_DECLARATIONS = [
 AGENT_ACTIONS = {
     function.name
     for function in AGENT_DECLARATIONS
-} | {"agent_screen_step", "agent_observe_screen"}
+} | {
+    "agent_screen_step",
+    "agent_observe_screen",
+    "agent_approve_sequence"
+}
 
 
 def validate_agent_arguments(action, arguments):
@@ -237,6 +241,86 @@ def validate_agent_arguments(action, arguments):
     if not isinstance(arguments, dict):
         return "Invalid agent arguments"
 
+
+
+    # SANA_SEQUENCE_VALIDATION_V1
+    if action == "agent_approve_sequence":
+
+        from uuid import UUID
+
+        if set(arguments) != {
+            "task_id", "package_name", "actions"
+        }:
+            return "Invalid sequence arguments"
+
+        task_id = arguments["task_id"]
+        package = arguments["package_name"]
+        actions = arguments["actions"]
+
+        if not isinstance(task_id, str) or len(task_id) != 36:
+            return "Invalid task identifier"
+
+        try:
+            UUID(task_id)
+        except (ValueError, TypeError, AttributeError):
+            return "Invalid task identifier"
+
+        if (
+            not isinstance(package, str)
+            or not package.strip()
+            or len(package) > 250
+            or package == "com.sana.assistant"
+        ):
+            return "Invalid application scope"
+
+        if (
+            not isinstance(actions, list)
+            or not 1 <= len(actions) <= 15
+        ):
+            return "Invalid sequence length"
+
+        for step in actions:
+
+            if not isinstance(step, dict):
+                return "Invalid sequence step"
+
+            operation = step.get("operation")
+
+            if operation not in (
+                "click_element", "type_text"
+            ):
+                return "Unsupported sequence operation"
+
+            fields = {"operation", "target"}
+
+            if operation == "type_text":
+                fields.add("text")
+
+            if set(step) != fields:
+                return "Invalid sequence fields"
+
+            target = step.get("target")
+
+            if (
+                not isinstance(target, str)
+                or not target.strip()
+                or len(target) > 200
+                or any(ord(c) < 32 for c in target)
+            ):
+                return "Invalid sequence target"
+
+            if operation == "type_text":
+
+                text = step.get("text")
+
+                if (
+                    not isinstance(text, str)
+                    or not text.strip()
+                    or len(text) > 500
+                ):
+                    return "Invalid sequence input"
+
+        return None
 
     if action == "agent_observe_screen":
         from uuid import UUID

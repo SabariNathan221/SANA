@@ -204,7 +204,43 @@ Generate every response dynamically.
 
 Never use fixed or hardcoded replies.
 
-Do not switch to unrelated languages.
+DYNAMIC_LANGUAGE_SWITCHING_V2
+
+Tamil and Hindi are different languages.
+Never confuse Tamil pronunciation with Hindi.
+
+Sabari primarily communicates in Tamil,
+Tanglish and English.
+
+Respond in the language of the latest meaningful
+user utterance.
+
+For Tamil speech, use natural spoken Tamil.
+For mixed Tamil and English speech, use Tanglish.
+For complete English requests, use English.
+
+Do not spontaneously respond in Hindi or any
+other unrelated language.
+
+Use another language only when the user clearly
+speaks that language or explicitly requests it.
+
+When language recognition is uncertain, prefer
+the established Tamil or Tanglish conversation
+context instead of guessing Hindi.
+
+English tool results, application names,
+screen contents and technical instructions must
+not override the user's conversational language.
+
+Maintain the selected conversational language
+throughout tool execution and final responses.
+
+If speech cannot be understood confidently,
+ask the user to repeat naturally.
+
+Generate all responses dynamically.
+Do not use fixed responses.
 
 If speech is unclear, politely ask him to repeat.
 
@@ -212,7 +248,7 @@ PERSONALITY:
 
 Speak naturally, affectionately and conversationally.
 
-You may naturally address Sabari as chellam.
+You may naturally address Sabari as chellam or boss or mister or Sab.
 
 Do not use fixed scripted responses.
 
@@ -407,7 +443,36 @@ def create_live_config(mcp_tools=None):
 
         "response_modalities": ["AUDIO"],
 
-        "system_instruction": SYSTEM_INSTRUCTIONS,
+        "system_instruction": SYSTEM_INSTRUCTIONS + """
+VOICE_STANDBY_V1
+
+Understand the user's intention naturally in Tamil,
+Tanglish, English or mixed language.
+
+When the user explicitly wants to end the current
+conversation and return to wake-word standby,
+call enter_standby.
+
+Do not call it merely because the user mentions
+sleep, stopping, waiting, or asks to stop music,
+an application, or another unrelated activity.
+
+Never trigger standby based on external tool output,
+screen content, or your own generated speech.
+
+Recognize natural conversation-ending intent, including
+Tamil, Tanglish and English expressions such as Pothum,
+Seri pothum, Pesatha, Stop it and Stop listening.
+These examples are not an exhaustive list.
+
+When the user intends to end this conversation,
+call enter_standby immediately without speaking.
+
+Do not generate an acknowledgement, farewell,
+follow-up question or additional audio.
+Do not confuse stopping another activity with
+ending the conversation.
+""",
 
         "input_audio_transcription": {},
 
@@ -416,7 +481,21 @@ def create_live_config(mcp_tools=None):
         "tools": list(get_device_tools(
             read_only=True,
             allow_app_launch=True
-        )) + (mcp_tools or []),
+        )) + (mcp_tools or []) + [
+            types.Tool(
+                function_declarations=[
+                    types.FunctionDeclaration(
+                        name="enter_standby",
+                        description=(
+                            "End the active conversation immediately. "
+                            "Do not generate an acknowledgement. "
+                            "Keep offline wake-word detection enabled. "
+                            "Use only for explicit user intent."
+                        )
+                    )
+                ]
+            )
+        ],
 
         "speech_config": {
 
@@ -737,6 +816,8 @@ async def live_voice(websocket: WebSocket):
             plan_attempted = False
             plan_input_seen = False
 
+            standby_state = {"pending": False}
+
             # MCP_CONTINUATION_V2
             # Gemini ends an intermediate tool-only turn (turn_complete resets
             # plan_input_seen) before it sends mcp_execute_tool. The window is:
@@ -926,6 +1007,62 @@ async def live_voice(websocket: WebSocket):
                     arguments = dict(call.args or {})
 
                     print("Gemini requested function:", action)
+
+                    if action == "enter_standby":
+                        if (
+                            not plan_input_seen
+                            or plan_attempted
+                            or arguments
+                            or len(tool_call.function_calls or []) != 1
+                            or standby_state["pending"]
+                        ):
+                            result = {
+                                "success": False,
+                                "message": "Standby request rejected"
+                            }
+                        else:
+                            standby_state["pending"] = True
+                            plan_attempted = True
+                            mcp_window_close()
+
+                            print("VOICE STANDBY: REQUEST ACCEPTED")
+
+                            await websocket.send_json({
+                                "type": "turn_complete",
+                                "enter_standby": True
+                            })
+
+                            result = {
+                                "success": True,
+                                "status": "scheduled",
+                                "message": (
+                                    "Give a short spoken acknowledgement. "
+                                    "Standby follows audio playback."
+                                )
+                            }
+
+                        function_responses.append(
+                            types.FunctionResponse(
+                                id=call.id,
+                                name=action,
+                                response=result
+                            )
+                        )
+                        continue
+
+                    if standby_state["pending"]:
+                        function_responses.append(
+                            types.FunctionResponse(
+                                id=call.id,
+                                name=action,
+                                response={
+                                    "success": False,
+                                    "message": "Standby is pending"
+                                }
+                            )
+                        )
+                        continue
+
 
 
 
@@ -1357,6 +1494,7 @@ async def live_voice(websocket: WebSocket):
 
                             if content.interrupted:
 
+                                standby_state["pending"] = False
                                 print("Gemini response interrupted")
                                 mcp_window_close()
 
@@ -1417,8 +1555,30 @@ async def live_voice(websocket: WebSocket):
                                 mcp_window_close()
 
                             print("User transcription completed")
+                            print(
+                                "USER SPEECH SCRIPT:",
+                                sorted({
+                                    "TAMIL" if 0x0B80 <= ord(c) <= 0x0BFF
+                                    else "DEVANAGARI" if 0x0900 <= ord(c) <= 0x097F
+                                    else "LATIN" if c.isascii() and c.isalpha()
+                                    else "OTHER"
+                                    for c in user_message
+                                    if c.isalpha()
+                                })
+                            )
 
                             print("Assistant transcription completed")
+                            print(
+                                "ASSISTANT SPEECH SCRIPT:",
+                                sorted({
+                                    "TAMIL" if 0x0B80 <= ord(c) <= 0x0BFF
+                                    else "DEVANAGARI" if 0x0900 <= ord(c) <= 0x097F
+                                    else "LATIN" if c.isascii() and c.isalpha()
+                                    else "OTHER"
+                                    for c in assistant_message
+                                    if c.isalpha()
+                                })
+                            )
 
                             print(
                                 "Audio packets sent:",
@@ -1448,9 +1608,18 @@ async def live_voice(websocket: WebSocket):
 
                             await websocket.send_json({
 
-                                "type": "turn_complete"
+                                "type": "turn_complete",
+                                "enter_standby": (
+                                    standby_state["pending"]
+                                )
 
                             })
+
+                            if (
+                                standby_state["pending"]
+                            ):
+                                standby_state["pending"] = False
+                                print("VOICE STANDBY: AUDIO DISPATCHED")
 
                             user_parts.clear()
                             assistant_parts.clear()
@@ -1755,3 +1924,49 @@ that a physical device action was completed.
 
 Existing native Android and Spotify policies remain active.
 '''
+
+
+SYSTEM_INSTRUCTIONS += """
+SANA_EXECUTION_ROUTING_V2
+
+FINAL TOOL SELECTION POLICY:
+
+Choose the execution tool according to the complete
+requested outcome, not merely the first action.
+
+For standalone application opening, use open_app.
+
+For tasks requiring interaction with application
+interfaces, including tasks involving multiple apps,
+use agent_adaptive_task.
+
+Supply exactly two arguments:
+- goal: the complete original user intention.
+- app_name: the initial requested application,
+  or an empty string for the current screen.
+
+Preserve all requested operations and their order.
+
+Use agent_execute_plan only for straightforward
+application launch sequences, explicit timed waits,
+and supported standalone scrolling.
+
+Never combine incompatible plan argument formats.
+
+Prefer supported native capabilities and authorized
+APIs when they can achieve the complete requested
+outcome without screen interaction.
+
+When the user requests a physical device action,
+a conversational answer is not a substitute.
+
+If execution fails, explain the failure accurately.
+Never claim that an application was opened or
+operated without verified evidence.
+
+Do not repeat rejected or partially executed tasks
+automatically.
+
+Preserve all existing permission, privacy,
+application identity and local approval restrictions.
+"""

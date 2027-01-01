@@ -140,7 +140,11 @@ class DeviceBridge:
 
             result = await asyncio.wait_for(
                 future,
-                timeout=30 if action in {"agent_screen_step", "agent_observe_screen"} else 10
+                timeout=30 if action in {
+                    "agent_screen_step",
+                    "agent_observe_screen",
+                    "agent_approve_sequence"
+                } else 10
             )
 
             print(
@@ -224,6 +228,24 @@ class DeviceBridge:
 
 
 
+
+        # SANA_SEQUENCE_BRIDGE_V1
+        if action == "agent_approve_sequence":
+
+            if set(result) != {"success", "message"}:
+                return self.error("Invalid sequence approval response")
+
+            if result["success"] is not True:
+                return self.error(result["message"])
+
+            if result["message"] != "Action sequence approved":
+                return self.error("Sequence approval not confirmed")
+
+            return {
+                "success": True,
+                "message": "Action sequence approved"
+            }
+
         if action == "agent_observe_screen":
 
             if result["success"] is False:
@@ -263,10 +285,14 @@ class DeviceBridge:
                     if type(item[key]) is not bool:
                         return self.error("Invalid element state")
 
+                # Task-authorized editable observation.
+                # Editable values must never become click targets.
                 if item["editable"] and (
-                    item["text"] or item["description"]
+                    item["clickable"]
+                    or item["click_target_id"] != -1
+                    or item["description"]
                 ):
-                    return self.error("Private input rejected")
+                    return self.error("Invalid editable observation")
 
             return dict(result)
 

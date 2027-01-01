@@ -79,3 +79,17 @@ app/src/main/assets/model-en-us/
 /sana-backend/live_backend_voice_stable.py
 /sana-backend/live_voice.py
 /sana-backend/realtime_voice.py
+
+/speaker-verification/dataset/
+
+/speaker-verification/profiles/
+
+/backups/
+/wake_offline_test_backup/
+/wake-word-training/live_capture/
+/wake-word-training/wake_audit*/
+/wake-word-training/dataset/
+/wake-word-training/models/
+/wake-word-training/processed/
+*.m4a
+*.mpeg

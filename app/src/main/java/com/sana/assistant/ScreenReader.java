@@ -1127,6 +1127,66 @@ public class ScreenReader {
         return filtered;
     }
 
+    // SANA_EDITABLE_OBSERVATION_V2
+    public String readTaskEditableValue(
+            String snapshotId, int elementId) {
+
+        AccessibilityNodeInfo node = null;
+
+        try {
+            if (!validateSnapshot(snapshotId)
+                    .optBoolean("success")) {
+                return "";
+            }
+
+            node = resolveElement(snapshotId, elementId);
+
+            if (node == null
+                    || node.isPassword()
+                    || !node.isEditable()
+                    || !node.isVisibleToUser()
+                    || !node.isEnabled()) {
+                return "";
+            }
+
+            int inputType = node.getInputType();
+
+            int inputClass = inputType & 15;
+            int variation = inputType & 4080;
+
+            if ((inputClass == 1 &&
+                    (variation == 128
+                    || variation == 144
+                    || variation == 224))
+                    || (inputClass == 2
+                    && variation == 16)) {
+                return "";
+            }
+
+            String value = safeText(node.getText());
+            String filtered = filterSensitiveText(value);
+
+            if (!value.equals(filtered)) {
+                return "";
+            }
+
+            if (!validateSnapshot(snapshotId)
+                    .optBoolean("success")) {
+                return "";
+            }
+
+            return filtered;
+
+        } catch (Exception error) {
+            return "";
+
+        } finally {
+            if (node != null) {
+                node.recycle();
+            }
+        }
+    }
+
     public JSONObject createPrivacyFilteredSnapshot(
             String snapshotId
     ) {

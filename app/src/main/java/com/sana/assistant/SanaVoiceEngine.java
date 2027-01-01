@@ -51,6 +51,9 @@ public class SanaVoiceEngine {
     private static final byte[] END = new byte[0];
 
     private final Context context;
+
+    // SANA_MEDIA_AWARENESS_V1
+    private final SanaAudioIntelligence audioIntelligence;
     private final SanaEngineListener listener;
 
     private final Handler handler =
@@ -90,6 +93,9 @@ public class SanaVoiceEngine {
 
     private int pendingPlayback = 0;
 
+    // VOICE_STANDBY_V1
+    private boolean standbyAfterPlayback = false;
+
     private LinkedBlockingQueue<AudioTurn> audioQueue =
             new LinkedBlockingQueue<>(4);
 
@@ -113,6 +119,7 @@ public class SanaVoiceEngine {
             SanaEngineListener listener) {
 
         this.context = context;
+        audioIntelligence = new SanaAudioIntelligence(context);
         this.listener = listener;
 
         deviceController =
@@ -401,6 +408,7 @@ public class SanaVoiceEngine {
         currentTurn = null;
 
         pendingPlayback = 0;
+        standbyAfterPlayback = false;
 
         audioQueue = new LinkedBlockingQueue<>(4);
 
@@ -625,6 +633,8 @@ public class SanaVoiceEngine {
 
                 case "interrupted":
 
+                    standbyAfterPlayback = false;
+
                     if (currentTurn != null) {
 
                         currentTurn.cancelled = true;
@@ -639,6 +649,12 @@ public class SanaVoiceEngine {
                     break;
 
                 case "turn_complete":
+
+                    if (json.optBoolean("enter_standby", false)) {
+                        Log.i(TAG, "VOICE STANDBY: Immediate stop");
+                        stopConversation();
+                        break;
+                    }
 
                     if (currentTurn != null) {
 
@@ -827,6 +843,74 @@ public class SanaVoiceEngine {
                         arguments.getString("task_id"),
                         response -> sendDeviceResult(
                                 socket, requestId, response)
+                );
+
+                return;
+            }
+
+
+            // SANA_SEQUENCE_ROUTING_V1
+            if ("agent_approve_sequence".equals(action)) {
+
+                if (arguments.length() != 3
+                        || !(arguments.opt("task_id") instanceof String)
+                        || !(arguments.opt("package_name") instanceof String)
+                        || !(arguments.opt("actions")
+                                instanceof org.json.JSONArray)) {
+
+                    sendDeviceResult(
+                            socket,
+                            requestId,
+                            deviceError("Invalid sequence arguments")
+                    );
+
+                    return;
+                }
+
+                String taskId =
+                        arguments.getString("task_id");
+
+                String packageName =
+                        arguments.getString("package_name");
+
+                org.json.JSONArray actions =
+                        arguments.getJSONArray("actions");
+
+                if (taskId.length() != 36
+                        || packageName.trim().isEmpty()
+                        || packageName.length() > 250
+                        || actions.length() == 0
+                        || actions.length() > 15) {
+
+                    sendDeviceResult(
+                            socket,
+                            requestId,
+                            deviceError("Invalid sequence scope")
+                    );
+
+                    return;
+                }
+
+                try {
+                    java.util.UUID.fromString(taskId);
+                } catch (IllegalArgumentException e) {
+                    sendDeviceResult(
+                            socket,
+                            requestId,
+                            deviceError("Invalid task identifier")
+                    );
+                    return;
+                }
+
+                sanaAgent.requestSequenceApproval(
+                        taskId,
+                        packageName,
+                        actions,
+                        response -> sendDeviceResult(
+                                socket,
+                                requestId,
+                                response
+                        )
                 );
 
                 return;
@@ -1275,6 +1359,9 @@ public class SanaVoiceEngine {
 
             byte[] buffer = new byte[2048];
 
+            long lastMediaCheck = 0;
+            Boolean previousMediaState = null;
+
             boolean listeningAnnounced = false;
 
             try {
@@ -1324,6 +1411,31 @@ public class SanaVoiceEngine {
                             continue;
                         }
 
+                        if (now - lastMediaCheck >= 500) {
+
+                            lastMediaCheck = now;
+
+                            try {
+                                boolean mediaActive =
+                                        audioIntelligence.isMediaPlaybackActive();
+
+                                if (previousMediaState == null ||
+                                        previousMediaState != mediaActive) {
+
+                                    Log.i(TAG,
+                                            "MEDIA AWARENESS: " +
+                                            (mediaActive
+                                                    ? "PLAYBACK ACTIVE"
+                                                    : "PLAYBACK INACTIVE"));
+
+                                    previousMediaState = mediaActive;
+                                }
+
+                            } catch (Exception e) {
+                                Log.w(TAG, "Media detection unavailable", e);
+                            }
+                        }
+
                         boolean sent = socket.send(
                                 ByteString.of(buffer, 0, size));
 
@@ -1364,6 +1476,15 @@ public class SanaVoiceEngine {
 
         if (pendingPlayback == 0 &&
                 currentTurn == null) {
+
+            if (standbyAfterPlayback) {
+                standbyAfterPlayback = false;
+
+                Log.i(TAG, "VOICE STANDBY: Playback completed");
+
+                stopConversation();
+                return;
+            }
 
             lastAssistantAudioTime =
                     SystemClock.elapsedRealtime();
@@ -1689,6 +1810,7 @@ public class SanaVoiceEngine {
         currentTurn = null;
 
         pendingPlayback = 0;
+        standbyAfterPlayback = false;
 
         assistantSpeaking = false;
 
